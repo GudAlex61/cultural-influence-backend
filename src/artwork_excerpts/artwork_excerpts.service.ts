@@ -178,10 +178,13 @@ export class ArtworkExcerptsService {
   }
 
   private async toResponse(excerpt: ArtworkExcerpt, userId?: number | null): Promise<ArtworkExcerptResponseDto> {
-    const [likeCount, ownLike] = await Promise.all([
-      this.likeRepository.countBy({ artworkExcerptId: excerpt.id }),
-      userId ? this.likeRepository.existsBy({ artworkExcerptId: excerpt.id, userId }) : Promise.resolve(false),
-    ]);
+    // Both values must describe the same database snapshot when two devices vote.
+    const likes = await this.likeRepository.createQueryBuilder('reaction')
+      .select('COUNT(*)', 'likeCount')
+      .addSelect('COALESCE(MAX(CASE WHEN reaction.userId = :viewerId THEN 1 ELSE 0 END), 0)', 'isLiked')
+      .where('reaction.artworkExcerptId = :excerptId', { excerptId: excerpt.id })
+      .setParameter('viewerId', userId ?? 0)
+      .getRawOne<{ likeCount: string; isLiked: number }>();
     return {
       id: excerpt.id,
       artworkTitle: excerpt.artworkTitle,
@@ -192,9 +195,9 @@ export class ArtworkExcerptsService {
       citationCount: excerpt.citationCount,
       createdAt: excerpt.createdAt,
       formationDate: excerpt.formationDate,
-      likeCount,
+      likeCount: Number(likes?.likeCount ?? 0),
       isOwner: userId && excerpt.creatorId === userId ? 1 : 0,
-      isLiked: ownLike ? 1 : 0,
+      isLiked: Number(likes?.isLiked ?? 0) === 1 ? 1 : 0,
     };
   }
 
